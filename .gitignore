@@ -1,0 +1,24 @@
+# Composer
+/vendor/
+
+# Umgebungsvariablen
+/.env
+
+# Sensible Daten in protected/ – niemals committen
+/protected/config.json
+/protected/accounts.json
+/protected/allowed_emails.txt
+/protected/login_attempts.json
+/protected/*.log
+/protected/logs/*
+!/protected/logs/.gitkeep
+
+# macOS
+.DS_Store
+
+# Claude-Session-Daten
+/.claude/
+
+# Übergabe-Skript (enthält Klartext-Zugangsdaten)
+/handover.php
+/handover_*.php

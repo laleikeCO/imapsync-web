@@ -1,0 +1,16 @@
+Options -Indexes
+
+<FilesMatch "\.(json|log|txt|env|md)$">
+    Require all denied
+</FilesMatch>
+
+<FilesMatch "^(composer\.json|composer\.lock)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^vendor/ - [F,L]
+    RewriteRule ^protected/ - [F,L]
+    RewriteRule ^\.env - [F,L]
+</IfModule>
