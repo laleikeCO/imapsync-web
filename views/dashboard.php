@@ -166,21 +166,27 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
                 <?php endif; ?>
               <?php else: ?><span class="text-slate-600">–</span><?php endif; ?>
             </td>
+            <?php $errTitle = htmlspecialchars((string)($acc['error'] ?? '')); ?>
             <td class="py-3">
-              <span class="badge badge-<?= htmlspecialchars($acc['dry_status']) ?> dry-badge">
+              <span class="badge badge-<?= htmlspecialchars($acc['dry_status']) ?> dry-badge"
+                title="<?= $acc['dry_status'] === 'check_error' ? $errTitle : '' ?>">
                 <?php
                   $dryLabels = ['pending' => 'ausstehend', 'checking' => 'prüft…', 'checked' => 'geprüft', 'check_error' => 'Fehler'];
+                  if ($acc['dry_status'] === 'checking') echo '<span class="spinner mr-1.5"></span>';
                   echo $dryLabels[$acc['dry_status']] ?? $acc['dry_status'];
                 ?>
               </span>
             </td>
             <td class="py-3">
-              <span class="badge badge-<?= htmlspecialchars($acc['status']) ?> sync-badge">
+              <span class="badge badge-<?= htmlspecialchars($acc['status']) ?> sync-badge"
+                title="<?= $acc['status'] === 'error' ? $errTitle : '' ?>">
                 <?php
                   $labels = ['pending' => 'ausstehend', 'running' => 'läuft…', 'done' => 'fertig', 'error' => 'Fehler', 'checked' => 'bereit'];
+                  if ($acc['status'] === 'running') echo '<span class="spinner mr-1.5"></span>';
                   echo $labels[$acc['status']] ?? $acc['status'];
                 ?>
               </span>
+              <div class="sync-progress mt-1.5" data-progress="<?= htmlspecialchars(json_encode($acc['status'] === 'running' ? syncProgress((int)$acc['id']) : null)) ?>"></div>
             </td>
             <td class="py-3 pr-1 text-right">
               <div class="flex items-center justify-end gap-1.5">
@@ -189,7 +195,8 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
                 <button class="btn-log text-sm text-slate-600 hover:text-slate-400 px-2.5 py-1 rounded transition"
                   title="Dry-Run-Log" data-id="<?= $acc['id'] ?>" data-dry="1">DLog</button>
                 <button class="btn-test text-sm text-slate-500 hover:text-cyan-400 px-2 py-1 rounded transition"
-                  data-id="<?= $acc['id'] ?>" title="Zugangsdaten testen">⚡</button>
+                  data-id="<?= $acc['id'] ?>" data-user1="<?= htmlspecialchars(($acc['old_username'] ?? '') ?: $acc['email']) ?>"
+                  title="Zugangsdaten testen">⚡</button>
                 <button class="btn-dry-retry text-sm text-amber-600 hover:text-amber-400 px-2 py-1 rounded transition"
                   data-id="<?= $acc['id'] ?>"
                   title="Postfachgröße erneut prüfen"
@@ -218,6 +225,16 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
                   title="<?= !empty($acc['disabled']) ? 'Konto aktivieren' : 'Konto deaktivieren' ?>">
                   <?= !empty($acc['disabled']) ? '✓' : '⊘' ?>
                 </button>
+                <button class="btn-edit text-sm text-slate-600 hover:text-indigo-300 px-2 py-1 rounded transition"
+                  data-id="<?= $acc['id'] ?>"
+                  data-email="<?= htmlspecialchars($acc['email']) ?>"
+                  data-old-username="<?= htmlspecialchars(($acc['old_username'] ?? '') ?: $acc['email']) ?>"
+                  data-new-username="<?= htmlspecialchars($acc['new_username']) ?>"
+                  title="Konto bearbeiten">✎</button>
+                <button class="btn-delete text-sm text-slate-600 hover:text-red-400 px-2 py-1 rounded transition"
+                  data-id="<?= $acc['id'] ?>"
+                  data-email="<?= htmlspecialchars($acc['email']) ?>"
+                  title="Konto aus der Liste entfernen">✕</button>
               </div>
             </td>
           </tr>
@@ -228,8 +245,55 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
     </div>
   </div>
 
+  <!-- Konto hinzufügen -->
+  <div class="max-w-7xl mx-auto px-4 pb-4 w-full">
+    <form id="addAccountForm" class="border border-slate-800 rounded-xl p-4 bg-slate-900/40" autocomplete="off">
+      <div class="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Konto hinzufügen</div>
+      <div class="flex flex-col gap-1 mb-3 max-w-md">
+        <label class="text-xs text-slate-500">E-Mail-Adresse (Postfach)</label>
+        <input name="email" type="email" required placeholder="max@firma.de"
+          class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+      </div>
+      <div class="grid gap-3 md:grid-cols-2">
+        <fieldset class="border border-slate-800 rounded-lg p-3 space-y-2">
+          <legend class="px-1 text-xs text-slate-400">Alter Server – <?= htmlspecialchars($cfg['source_host'] ?? '?') ?></legend>
+          <div class="flex flex-col gap-1">
+            <label class="text-xs text-slate-500">Benutzername <span class="text-slate-600">(leer = E-Mail-Adresse)</span></label>
+            <input name="old_username" type="text" autocomplete="off"
+              class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-xs text-slate-500">Passwort</label>
+            <input name="old_password" type="password" required autocomplete="new-password"
+              class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+          </div>
+        </fieldset>
+        <fieldset class="border border-slate-800 rounded-lg p-3 space-y-2">
+          <legend class="px-1 text-xs text-slate-400">Neuer Server – <?= htmlspecialchars($cfg['target_host'] ?? '?') ?></legend>
+          <div class="flex flex-col gap-1">
+            <label class="text-xs text-slate-500">Benutzername</label>
+            <input name="new_username" type="text" required autocomplete="off"
+              class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-xs text-slate-500">Passwort</label>
+            <input name="new_password" type="password" required autocomplete="new-password"
+              class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+          </div>
+        </fieldset>
+      </div>
+      <div class="flex items-center gap-3 mt-3">
+        <button type="submit"
+          class="bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm font-medium transition">
+          Hinzufügen
+        </button>
+      </div>
+      <p id="addAccountMsg" class="text-sm text-red-400 mt-2 hidden"></p>
+    </form>
+  </div>
+
   <!-- IMAP-Tester -->
-  <div class="max-w-7xl mx-auto px-4 pb-8">
+  <div class="max-w-7xl mx-auto px-4 pb-8 w-full">
     <div class="border border-slate-800 rounded-xl p-4 bg-slate-900/40">
       <div class="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">IMAP-Zugangsdaten testen</div>
       <div class="flex flex-wrap gap-2 items-end">
@@ -294,6 +358,59 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
   </div>
 </div>
 
+<!-- Bearbeiten-Modal -->
+<div id="editModal" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/70" data-close-edit></div>
+  <form id="editAccountForm" autocomplete="off"
+    class="relative mx-auto mt-16 max-w-2xl bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4">
+    <div class="flex items-center justify-between">
+      <span class="font-semibold text-sm text-slate-200">Konto bearbeiten <span id="editTitleId" class="text-slate-500"></span></span>
+      <button type="button" data-close-edit class="text-slate-500 hover:text-slate-300 transition p-1">✕</button>
+    </div>
+    <input type="hidden" name="id">
+    <div class="flex flex-col gap-1">
+      <label class="text-xs text-slate-500">E-Mail-Adresse (Postfach)</label>
+      <input name="email" type="email" required
+        class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+    </div>
+    <div class="grid gap-3 md:grid-cols-2">
+      <fieldset class="border border-slate-800 rounded-lg p-3 space-y-2">
+        <legend class="px-1 text-xs text-slate-400">Alter Server – <?= htmlspecialchars($cfg['source_host'] ?? '?') ?></legend>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-500">Benutzername <span class="text-slate-600">(leer = E-Mail-Adresse)</span></label>
+          <input name="old_username" type="text"
+            class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-500">Passwort</label>
+          <input name="old_password" type="password" placeholder="leer = unverändert" autocomplete="new-password"
+            class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+        </div>
+      </fieldset>
+      <fieldset class="border border-slate-800 rounded-lg p-3 space-y-2">
+        <legend class="px-1 text-xs text-slate-400">Neuer Server – <?= htmlspecialchars($cfg['target_host'] ?? '?') ?></legend>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-500">Benutzername</label>
+          <input name="new_username" type="text" required
+            class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="text-xs text-slate-500">Passwort</label>
+          <input name="new_password" type="password" placeholder="leer = unverändert" autocomplete="new-password"
+            class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono" />
+        </div>
+      </fieldset>
+    </div>
+    <p id="editAccountMsg" class="text-sm text-red-400 hidden"></p>
+    <div class="flex justify-end gap-2">
+      <button type="button" data-close-edit
+        class="bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg px-4 py-2 text-sm font-medium transition">Abbrechen</button>
+      <button type="submit"
+        class="bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg px-4 py-2 text-sm font-medium transition">Speichern</button>
+    </div>
+  </form>
+</div>
+
 <script>
 (function () {
   let autoRun   = false;
@@ -315,6 +432,33 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
     if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
     return (b / 1073741824).toFixed(2) + ' GB';
   }
+
+  // Badge mit optionalem Spinner (läuft/prüft) und Fehler-Tooltip setzen
+  function setBadge(el, cls, label, busy, title) {
+    el.className = cls;
+    el.title = title || '';
+    el.textContent = label;
+    if (busy) {
+      const sp = document.createElement('span');
+      sp.className = 'spinner mr-1.5';
+      el.prepend(sp);
+    }
+  }
+
+  // Fortschritt unter dem Sync-Badge: "468/701 Mails · 113.6 MB · noch ~5 Min" + Balken
+  function setProgress(el, p) {
+    if (!p || !p.total) { el.innerHTML = ''; return; }
+    const done = p.total - p.left;
+    const pct  = Math.min(100, Math.round((done / p.total) * 100));
+    const eta  = p.eta_s >= 3600 ? `noch ~${(p.eta_s / 3600).toFixed(1)} Std`
+               : p.eta_s >= 60   ? `noch ~${Math.round(p.eta_s / 60)} Min`
+               : `noch ${p.eta_s} s`;
+    el.innerHTML =
+      `<div class="text-xs text-slate-400 whitespace-nowrap">${done}/${p.total} Mails · ${p.mib.toFixed(1)} MB · ${eta}</div>` +
+      `<div class="h-1 mt-1 w-full max-w-48 bg-slate-800 rounded-full overflow-hidden">` +
+      `<div class="h-1 bg-blue-400 rounded-full transition-all duration-500" style="width:${pct}%"></div></div>`;
+  }
+  document.querySelectorAll('.sync-progress').forEach(el => setProgress(el, JSON.parse(el.dataset.progress || 'null')));
 
   const dryLabels  = { pending: 'ausstehend', checking: 'prüft…', checked: 'geprüft', check_error: 'Fehler' };
   const syncLabels = { pending: 'ausstehend', running: 'läuft…', done: 'fertig', error: 'Fehler', checked: 'bereit' };
@@ -400,16 +544,20 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
       // Dry-Badge
       const dryBadge = row.querySelector('.dry-badge');
       if (dryBadge) {
-        dryBadge.className = `badge badge-${acc.dry_status} dry-badge`;
-        dryBadge.textContent = dryLabels[acc.dry_status] || acc.dry_status;
+        setBadge(dryBadge, `badge badge-${acc.dry_status} dry-badge`,
+          dryLabels[acc.dry_status] || acc.dry_status, acc.dry_status === 'checking',
+          acc.dry_status === 'check_error' ? acc.error : '');
       }
 
       // Sync-Badge
       const syncBadge = row.querySelector('.sync-badge');
       if (syncBadge) {
-        syncBadge.className = `badge badge-${acc.status} sync-badge`;
-        syncBadge.textContent = syncLabels[acc.status] || acc.status;
+        setBadge(syncBadge, `badge badge-${acc.status} sync-badge`,
+          syncLabels[acc.status] || acc.status, acc.status === 'running',
+          acc.status === 'error' ? acc.error : '');
       }
+      const progEl = row.querySelector('.sync-progress');
+      if (progEl) setProgress(progEl, acc.progress);
 
       // Aktionen: Reset-Button zeigen/verbergen
       const resetBtn = row.querySelector('.btn-reset');
@@ -553,6 +701,7 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
     const btn = document.getElementById('imapTestBtn');
     btn.disabled = true;
     btn.querySelector('svg').style.display = 'none';
+    btn.insertAdjacentHTML('afterbegin', '<span class="spinner" data-busy></span>');
     btn.childNodes[btn.childNodes.length - 1].textContent = ' Verbinde…';
     resultEl.classList.add('hidden');
 
@@ -575,8 +724,51 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
 
     resultEl.classList.remove('hidden');
     btn.disabled = false;
+    btn.querySelector('[data-busy]')?.remove();
     btn.querySelector('svg').style.display = '';
     btn.childNodes[btn.childNodes.length - 1].textContent = ' Testen';
+  });
+
+  // --- Konto bearbeiten ---
+  const editModal = document.getElementById('editModal');
+  editModal.querySelectorAll('[data-close-edit]').forEach(el =>
+    el.addEventListener('click', () => editModal.classList.add('hidden')));
+
+  document.getElementById('editAccountForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form  = e.target;
+    const msgEl = document.getElementById('editAccountMsg');
+    const btn   = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    msgEl.classList.add('hidden');
+    try {
+      const res = await post({ action: 'update_account', ...Object.fromEntries(new FormData(form)) });
+      if (res.status === 'ok') { location.reload(); return; }
+      msgEl.textContent = res.message || 'Fehler beim Speichern';
+    } catch (err) {
+      msgEl.textContent = 'Netzwerkfehler';
+    }
+    msgEl.classList.remove('hidden');
+    btn.disabled = false;
+  });
+
+  // --- Konto hinzufügen ---
+  document.getElementById('addAccountForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const form  = e.target;
+    const msgEl = document.getElementById('addAccountMsg');
+    const btn   = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    msgEl.classList.add('hidden');
+    try {
+      const res = await post({ action: 'add_account', ...Object.fromEntries(new FormData(form)) });
+      if (res.status === 'ok') { location.reload(); return; }
+      msgEl.textContent = res.message || 'Fehler beim Speichern';
+    } catch (err) {
+      msgEl.textContent = 'Netzwerkfehler';
+    }
+    msgEl.classList.remove('hidden');
+    btn.disabled = false;
   });
 
   document.getElementById('btnPurgeAll')?.addEventListener('click', async () => {
@@ -628,9 +820,22 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
     if (!btn) return;
     const id = btn.dataset.id;
 
+    if (btn.classList.contains('btn-edit')) {
+      const f = document.getElementById('editAccountForm');
+      f.reset();
+      f.elements['id'].value = id;
+      f.email.value        = btn.dataset.email;
+      f.old_username.value = btn.dataset.oldUsername;
+      f.new_username.value = btn.dataset.newUsername;
+      document.getElementById('editTitleId').textContent = '#' + id;
+      document.getElementById('editAccountMsg').classList.add('hidden');
+      document.getElementById('editModal').classList.remove('hidden');
+      f.email.focus();
+      return;
+    }
     if (btn.classList.contains('btn-test')) {
       const orig = btn.textContent;
-      btn.textContent = '…';
+      btn.innerHTML = '<span class="spinner text-cyan-400"></span>';
       btn.disabled = true;
       const res = await post({ action: 'test_credentials', id });
       btn.textContent = orig;
@@ -639,7 +844,7 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
 
       const fmt = (r) => (r.ok ? '✅ Login erfolgreich' : '❌ Login fehlgeschlagen') + '\n   ' + r.msg;
       const cfg = <?= json_encode(['src_host' => $cfg['source_host'] ?? '?', 'tgt_host' => $cfg['target_host'] ?? '?']) ?>;
-      const email = btn.closest('tr').querySelector('td:nth-child(2)')?.textContent?.trim() || '#' + id;
+      const email = btn.dataset.user1 || '#' + id;
       const user2 = btn.closest('tr').querySelector('td:nth-child(3)')?.textContent?.trim() || '';
 
       const text =
@@ -679,6 +884,19 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
       const res = await post({ action: 'toggle_disabled', id });
       if (res.accounts) renderAccounts(res.accounts);
     }
+    if (btn.classList.contains('btn-delete')) {
+      if (!confirm(
+        `Konto aus der Liste entfernen?\n\n` +
+        `Konto: ${btn.dataset.email}\n\n` +
+        `Laufende Jobs für dieses Konto werden gestoppt.\n` +
+        `Postfächer auf Quell- und Zielserver werden NICHT verändert.`
+      )) return;
+      btn.disabled = true;
+      const res = await post({ action: 'delete_account', id });
+      if (res.status === 'ok') { location.reload(); return; }
+      btn.disabled = false;
+      alert('Fehler: ' + res.message);
+    }
     if (btn.classList.contains('btn-purge-single')) {
       const email = btn.dataset.email;
       if (!confirm(
@@ -711,7 +929,10 @@ $errors  = count(array_filter($accounts, fn($a) => $a['status'] === 'error'));
     document.getElementById('logModal').classList.add('hidden');
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') document.getElementById('logModal').classList.add('hidden');
+    if (e.key === 'Escape') {
+      document.getElementById('logModal').classList.add('hidden');
+      document.getElementById('editModal').classList.add('hidden');
+    }
   });
 
   // Initial: pollen wenn Jobs aktiv sind

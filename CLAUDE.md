@@ -14,7 +14,7 @@
 - PHP-Modul: `/opt/homebrew/opt/php@8.3/lib/httpd/modules/libphp.so`
 - Hosts-Einträge: `/etc/hosts` (erfordert `sudo`)
 - Neustart: `sudo apachectl restart`
-- Alle Projekte liegen unter `/Users/thomaslaleike/LocalDev/vhost-{projektname}/`
+- Alle Projekte liegen unter `/Users/thomaslaleike/LocalDev/{clients,tools,own}/{projektname}/`
 
 ## Auth-System
 - 4-stelliger numerischer OTP-Code per E-Mail

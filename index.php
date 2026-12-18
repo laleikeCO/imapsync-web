@@ -27,6 +27,39 @@ function loadAccounts(): array
     return json_decode($raw, true) ?: [];
 }
 
+// Sync-Fortschritt aus der letzten "msg …"-Zeile des Logs lesen (nur Anzeige, wird nicht gespeichert)
+// Format: "… 113.600 MiB copied ETA: … 315 s  233/701 msgs left"
+function syncProgress(int $id): ?array
+{
+    $file = __DIR__ . "/protected/logs/{$id}.log";
+    if (!is_file($file)) return null;
+    $size = filesize($file);
+    $fh   = fopen($file, 'r');
+    if (!$fh) return null;
+    fseek($fh, max(0, $size - 8192));
+    $tail = (string)stream_get_contents($fh);
+    fclose($fh);
+
+    $re = '/([\d.]+) MiB copied ETA: .*?\s(\d+) s\s+(\d+)\/(\d+) msgs left/';
+    if (!preg_match_all($re, $tail, $m, PREG_SET_ORDER)) return null;
+    $last = end($m);
+    return [
+        'mib'   => (float)$last[1],
+        'eta_s' => (int)$last[2],
+        'left'  => (int)$last[3],
+        'total' => (int)$last[4],
+    ];
+}
+
+function withProgress(array $accounts): array
+{
+    foreach ($accounts as &$acc) {
+        $acc['progress'] = $acc['status'] === 'running' ? syncProgress((int)$acc['id']) : null;
+    }
+    unset($acc);
+    return $accounts;
+}
+
 header_remove('X-Powered-By');
 
 // POST → API

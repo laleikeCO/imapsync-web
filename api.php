@@ -60,6 +60,14 @@ function imapsyncPath(): string
     return 'imapsync';
 }
 
+// Eigenes Temp-Verzeichnis: der Default ($HOME/tmp) ist für den Webserver-User nicht beschreibbar
+function imapsyncTmpDir(): string
+{
+    $dir = __DIR__ . '/protected/tmp';
+    if (!is_dir($dir)) mkdir($dir, 0775, true);
+    return $dir;
+}
+
 function buildImapsyncCmd(array $account, array $config, bool $dryRun = false): string
 {
     $bin = imapsyncPath();
@@ -70,7 +78,7 @@ function buildImapsyncCmd(array $account, array $config, bool $dryRun = false): 
 
     if (!empty($config['source_ssl'])) $cmd .= ' --ssl1';
 
-    $cmd .= ' --user1 '     . escapeshellarg($account['email'])
+    $cmd .= ' --user1 '     . escapeshellarg(($account['old_username'] ?? '') ?: $account['email'])
           . ' --password1 ' . escapeshellarg($account['old_password'])
           . ' --host2 '     . escapeshellarg($config['target_host'])
           . ' --port2 '     . (int)$config['target_port'];
@@ -80,6 +88,7 @@ function buildImapsyncCmd(array $account, array $config, bool $dryRun = false): 
     $cmd .= ' --user2 '     . escapeshellarg($account['new_username'])
           . ' --password2 ' . escapeshellarg($account['new_password'])
           . ' --nolog'
+          . ' --tmpdir '    . escapeshellarg(imapsyncTmpDir())
           . ' --automap'
           . ' --useuid'
           . ' --delete2duplicates';
@@ -94,7 +103,9 @@ function buildImapsyncCmd(array $account, array $config, bool $dryRun = false): 
 
 function startProcess(string $cmd, string $logFile): int
 {
-    $full = 'nohup ' . $cmd . ' > ' . escapeshellarg($logFile) . ' 2>&1 & echo $!';
+    // Kein nohup: unter macOS bricht es ab, wenn Apache als launchd-Dienst läuft
+    // ("can't detach from console") und imapsync startet nie.
+    $full = $cmd . ' > ' . escapeshellarg($logFile) . ' 2>&1 < /dev/null & echo $!';
     exec($full, $out);
     return (int)($out[0] ?? 0);
 }
@@ -162,10 +173,13 @@ function checkJobStatus(array &$acc, bool $isDry = false): void
     } else {
         $acc[$statusKey] = $errorStatus;
         if (!$isDry) $acc['finished_at'] = date('Y-m-d H:i:s');
-        // Letzte Fehlerzeile speichern
+        // Aussagekräftige Fehlerzeilen speichern ("Err 1/1: …"), sonst die letzten Zeilen
         if ($logContent) {
-            $lines = array_filter(array_map('trim', explode("\n", $logContent)));
-            $acc['error'] = implode(' | ', array_slice(array_values($lines), -3));
+            $lines = array_values(array_filter(array_map('trim', explode("\n", $logContent))));
+            $errs  = preg_grep('/^Err \d+\/\d+:/', $lines);
+            $acc['error'] = $errs
+                ? implode(' | ', array_map(fn($l) => preg_replace('/^Err \d+\/\d+:\s*/', '', $l), array_slice(array_values($errs), 0, 3)))
+                : implode(' | ', array_slice($lines, -3));
         }
     }
     $acc[$pidKey] = null;
@@ -418,6 +432,48 @@ switch ($action) {
         saveAccounts($accounts);
         json_out(['status' => 'ok', 'count' => count($accounts)]);
 
+    case 'add_account':
+        Auth::require();
+        $email    = trim($_POST['email'] ?? '');
+        $old_user = trim($_POST['old_username'] ?? '');
+        $old_pw   = trim($_POST['old_password'] ?? '');
+        $new_user = trim($_POST['new_username'] ?? '');
+        $new_pw   = trim($_POST['new_password'] ?? '');
+
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            json_out(['status' => 'error', 'message' => 'Ungültige E-Mail-Adresse.']);
+        }
+        if ($old_pw === '' || $new_user === '' || $new_pw === '') {
+            json_out(['status' => 'error', 'message' => 'Altes Passwort sowie neuer Benutzername und neues Passwort erforderlich.']);
+        }
+
+        $accounts = loadAccounts();
+        foreach ($accounts as $a) {
+            if (strcasecmp($a['email'], $email) === 0) {
+                json_out(['status' => 'error', 'message' => 'Konto existiert bereits.']);
+            }
+        }
+
+        $accounts[] = [
+            'id'            => $accounts ? max(array_column($accounts, 'id')) + 1 : 1,
+            'email'         => $email,
+            'old_username'  => $old_user ?: $email,
+            'old_password'  => $old_pw,
+            'new_password'  => $new_pw,
+            'new_username'  => $new_user,
+            'status'        => 'pending',
+            'dry_status'    => 'pending',
+            'size_bytes'    => null,
+            'message_count' => null,
+            'sync_pid'      => null,
+            'dry_pid'       => null,
+            'started_at'    => null,
+            'finished_at'   => null,
+            'error'         => null,
+        ];
+        saveAccounts($accounts);
+        json_out(['status' => 'ok', 'accounts' => $accounts]);
+
     case 'status':
         Auth::require();
         $accounts = loadAccounts();
@@ -434,7 +490,7 @@ switch ($action) {
         unset($acc);
 
         saveAccounts($accounts);
-        json_out(['status' => 'ok', 'accounts' => $accounts, 'has_active' => $hasActive]);
+        json_out(['status' => 'ok', 'accounts' => withProgress($accounts), 'has_active' => $hasActive]);
 
     case 'start_all':
         Auth::require();
@@ -471,7 +527,7 @@ switch ($action) {
 
         saveAccounts($accounts);
         $hasActive = count(array_filter($accounts, fn($a) => $a['status'] === 'running')) > 0;
-        json_out(['status' => 'ok', 'accounts' => $accounts, 'has_active' => $hasActive]);
+        json_out(['status' => 'ok', 'accounts' => withProgress($accounts), 'has_active' => $hasActive]);
 
     case 'start_job':
         Auth::require();
@@ -638,6 +694,77 @@ switch ($action) {
         saveAccounts([]);
         json_out(['status' => 'ok']);
 
+    case 'update_account':
+        Auth::require();
+        $id       = (int)($_POST['id'] ?? 0);
+        $email    = trim($_POST['email'] ?? '');
+        $old_user = trim($_POST['old_username'] ?? '');
+        $new_user = trim($_POST['new_username'] ?? '');
+        // Leere Passwortfelder = unverändert lassen
+        $old_pw   = trim($_POST['old_password'] ?? '');
+        $new_pw   = trim($_POST['new_password'] ?? '');
+
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            json_out(['status' => 'error', 'message' => 'Ungültige E-Mail-Adresse.']);
+        }
+        if ($new_user === '') {
+            json_out(['status' => 'error', 'message' => 'Neuer Benutzername erforderlich.']);
+        }
+
+        $accounts = loadAccounts();
+        foreach ($accounts as $a) {
+            if ($a['id'] !== $id && strcasecmp($a['email'], $email) === 0) {
+                json_out(['status' => 'error', 'message' => 'Ein anderes Konto mit dieser E-Mail existiert bereits.']);
+            }
+        }
+
+        $found = false;
+        foreach ($accounts as &$acc) {
+            if ($acc['id'] !== $id) continue;
+            if ($acc['status'] === 'running' || $acc['dry_status'] === 'checking') {
+                json_out(['status' => 'error', 'message' => 'Konto wird gerade verarbeitet – bitte warten oder stoppen.']);
+            }
+            $acc['email']        = $email;
+            $acc['old_username'] = $old_user ?: $email;
+            $acc['new_username'] = $new_user;
+            if ($old_pw !== '') $acc['old_password'] = $old_pw;
+            if ($new_pw !== '') $acc['new_password'] = $new_pw;
+            // Zugangsdaten geändert → Prüfung zurücksetzen
+            $acc['dry_status'] = 'pending';
+            $acc['error']      = null;
+            if ($acc['status'] === 'error') $acc['status'] = 'pending';
+            $found = true;
+            break;
+        }
+        unset($acc);
+        if (!$found) json_out(['status' => 'error', 'message' => 'Konto nicht gefunden']);
+
+        saveAccounts($accounts);
+        json_out(['status' => 'ok']);
+
+    case 'delete_account':
+        Auth::require();
+        $id       = (int)($_POST['id'] ?? 0);
+        $accounts = loadAccounts();
+        $found    = false;
+
+        foreach ($accounts as $i => $acc) {
+            if ($acc['id'] !== $id) continue;
+            foreach (['sync_pid', 'dry_pid'] as $pidKey) {
+                if (!empty($acc[$pidKey]) && isPidAlive((int)$acc[$pidKey])) {
+                    posix_kill((int)$acc[$pidKey], 15);
+                }
+            }
+            unset($accounts[$i]);
+            $found = true;
+            break;
+        }
+        if (!$found) json_out(['status' => 'error', 'message' => 'Konto nicht gefunden']);
+
+        $accounts = array_values($accounts);
+        saveAccounts($accounts);
+        json_out(['status' => 'ok', 'accounts' => $accounts]);
+
     case 'purge_target':
         Auth::require();
         set_time_limit(120);
@@ -747,7 +874,7 @@ switch ($action) {
         $config = Config::all();
         $src = testImapLogin(
             $config['source_host'], (int)($config['source_port'] ?? 993), !empty($config['source_ssl']),
-            $acc['email'], $acc['old_password']
+            ($acc['old_username'] ?? '') ?: $acc['email'], $acc['old_password']
         );
         $tgt = testImapLogin(
             $config['target_host'], (int)($config['target_port'] ?? 993), !empty($config['target_ssl']),

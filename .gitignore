@@ -10,6 +10,7 @@
 /protected/allowed_emails.txt
 /protected/login_attempts.json
 /protected/*.log
+/protected/tmp/
 /protected/logs/*
 !/protected/logs/.gitkeep
 
