@@ -1,16 +1,21 @@
 Options -Indexes
 
-<FilesMatch "\.(json|log|txt|env|md)$">
-    Require all denied
-</FilesMatch>
-
-<FilesMatch "^(composer\.json|composer\.lock)$">
-    Require all denied
-</FilesMatch>
-
+# Erreichbar sind nur der Front Controller und die Dateien unter /assets/.
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^vendor/ - [F,L]
-    RewriteRule ^protected/ - [F,L]
-    RewriteRule ^\.env - [F,L]
+    RewriteRule ^assets/[A-Za-z0-9._-]+\.(js|css|svg|png|ico)$ - [L]
+    RewriteRule ^(index\.php)?$ - [L]
+    RewriteRule ^ - [F,L]
+</IfModule>
+
+# Zweite Absicherung, falls mod_rewrite fehlt
+<FilesMatch "\.(php|json|lock|log|txt|env|example|md|sh|sqlite|sqlite-wal|sqlite-shm|key|rc|p1|p2|pid)$">
+    Require all denied
+</FilesMatch>
+<Files "index.php">
+    Require all granted
+</Files>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
 </IfModule>

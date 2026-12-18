@@ -1,0 +1,49 @@
+/* app.css – wenige Ergänzungen zu Tailwind */
+
+body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+
+/* Status-Abzeichen */
+.badge {
+  display: inline-flex; align-items: center; gap: .375rem;
+  padding: .125rem .625rem; border-radius: 9999px;
+  font-size: .75rem; font-weight: 600; line-height: 1.25rem; white-space: nowrap;
+  border: 1px solid transparent;
+}
+.badge-slate   { background: rgb(51 65 85 / .35);  color: #94a3b8; border-color: rgb(71 85 105 / .4); }
+.badge-amber   { background: rgb(120 53 15 / .35); color: #fcd34d; border-color: rgb(180 83 9 / .4); }
+.badge-sky     { background: rgb(12 74 110 / .35); color: #7dd3fc; border-color: rgb(3 105 161 / .4); }
+.badge-indigo  { background: rgb(49 46 129 / .45); color: #a5b4fc; border-color: rgb(79 70 229 / .45); }
+.badge-emerald { background: rgb(6 78 59 / .4);    color: #6ee7b7; border-color: rgb(4 120 87 / .45); }
+.badge-red     { background: rgb(127 29 29 / .4);  color: #fca5a5; border-color: rgb(185 28 28 / .45); }
+
+.spinner {
+  display: inline-block; width: .75rem; height: .75rem; flex: none;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Laufender Abschnitt im Fortschrittsbalken */
+.bar-running {
+  background-image: linear-gradient(90deg, #6366f1 0%, #818cf8 50%, #6366f1 100%);
+  background-size: 200% 100%;
+  animation: slide 1.6s linear infinite;
+}
+@keyframes slide { to { background-position: -200% 0; } }
+
+/* Einblendungen */
+.toast  { animation: toast-in .18s ease-out; }
+.dialog { animation: dialog-in .16s ease-out; }
+.drawer { animation: drawer-in .2s ease-out; }
+@keyframes toast-in  { from { opacity: 0; transform: translateY(6px); } }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .bar-running, .toast, .dialog, .drawer { animation: none; }
+}
+
+/* Dezente Scrollbalken im Log */
+.log-view { scrollbar-width: thin; scrollbar-color: #334155 transparent; }
+
+:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }

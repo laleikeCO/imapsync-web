@@ -4,9 +4,12 @@
     "type": "project",
     "require": {
         "php": ">=8.1",
-        "phpmailer/phpmailer": "^6.9"
+        "ext-curl": "*",
+        "ext-openssl": "*",
+        "ext-pdo_sqlite": "*",
+        "ext-mbstring": "*"
     },
-    "config": {
-        "optimize-autoloader": true
+    "scripts": {
+        "test": "php tests/run.php"
     }
 }

@@ -1,238 +1,160 @@
 <?php
-// views/setup.php
-$cfg = Config::all();
-$imapsyncFound = '';
-foreach (['/opt/homebrew/bin/imapsync', '/usr/local/bin/imapsync', '/usr/bin/imapsync'] as $p) {
-    if (is_executable($p)) { $imapsyncFound = $p; break; }
+// views/setup.php – Einstellungen und Systemcheck
+$s = Settings::all();
+
+// --- Systemcheck: [Status ok|warn|fail, Titel, Erläuterung] ---
+$checks = [];
+
+$bin = Jobs::imapsyncPath();
+$checks[] = $bin
+    ? ['ok', 'imapsync gefunden', $bin]
+    : ['fail', 'imapsync nicht gefunden', 'Installieren (macOS: brew install imapsync) oder IMAPSYNC_PATH in .env setzen.'];
+
+$php = Jobs::phpCli();
+$checks[] = $php
+    ? ['ok', 'Hintergrund-Worker möglich', "PHP-CLI: $php – die Migration läuft auch bei geschlossenem Browser weiter."]
+    : ['warn', 'PHP-CLI nicht gefunden', 'Ohne Worker läuft die Warteschlange nur, solange das Dashboard offen ist. PHP_CLI_PATH in .env setzen.'];
+
+$writable = is_writable(DATA_DIR) && is_writable(DATA_DIR . '/logs') && is_writable(DATA_DIR . '/work') && is_writable(DATA_DIR . '/work/tmp');
+$checks[] = $writable
+    ? ['ok', 'Datenverzeichnis beschreibbar', DATA_DIR]
+    : ['fail', 'Datenverzeichnis nicht beschreibbar', DATA_DIR . ' samt logs/ und work/ muss dem Nutzer gehören, unter dem PHP läuft.'];
+
+$checks[] = function_exists('exec') && !in_array('exec', array_map('trim', explode(',', (string)ini_get('disable_functions'))), true)
+    ? ['ok', 'Prozesse können gestartet werden', 'PHP-Funktion exec ist verfügbar.']
+    : ['fail', 'exec ist deaktiviert', 'Ohne exec kann imapsync nicht gestartet werden (disable_functions in der php.ini).'];
+
+if (Mailer::isConfigured()) {
+    $checks[] = ['ok', 'Login-Mails über Resend', 'RESEND_API_KEY und MAIL_FROM sind in .env gesetzt.'];
+} else {
+    $checks[] = ['fail', 'Resend ist nicht eingerichtet', 'RESEND_API_KEY und MAIL_FROM in .env eintragen – sonst kommt kein Login-Code an.'];
 }
-$smtp = $cfg['smtp'] ?? [];
+if (Env::bool('DEV_LOGIN_LOG')) {
+    $checks[] = ['warn', 'Entwicklungsmodus für den Login ist an', 'DEV_LOGIN_LOG=1 schreibt Login-Codes bei Zugriff von localhost ins Log. Auf dem Server abschalten.'];
+}
+
+$wl      = DATA_DIR . '/allowed_emails.txt';
+$wlCount = is_readable($wl) ? count(array_filter(file($wl, FILE_IGNORE_NEW_LINES) ?: [], static fn($l) => preg_match('/^[a-f0-9]{64}$/i', trim($l)))) : 0;
+$checks[] = $wlCount > 0
+    ? ['ok', 'Zugelassene Adressen', "$wlCount Eintrag/Einträge in allowed_emails.txt"]
+    : ['fail', 'Keine zugelassenen Adressen', 'protected/allowed_emails.txt braucht pro Adresse eine SHA256-Zeile.'];
+
+$https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+$local = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+if (!$https && !$local) {
+    $checks[] = ['fail', 'Kein HTTPS', 'Die Seite wird unverschlüsselt aufgerufen. Passwörter und Sitzung sind so mitlesbar.'];
+}
+
+$legacy = DATA_DIR . '/accounts.json';
+if (is_readable($legacy) && strlen(trim((string)file_get_contents($legacy))) > 2) {
+    $checks[] = ['warn', 'Alte accounts.json enthält Klartext-Passwörter', 'Die Konten liegen jetzt verschlüsselt in app.sqlite. Bitte protected/accounts.json löschen.'];
+}
+
+$busy  = Jobs::hasWork();
+$input = 'w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm placeholder-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400';
+$label = 'block text-sm text-slate-300 mb-1.5';
+$dot   = ['ok' => 'bg-emerald-400', 'warn' => 'bg-amber-400', 'fail' => 'bg-red-400'];
+$word  = ['ok' => 'In Ordnung', 'warn' => 'Hinweis', 'fail' => 'Handlungsbedarf'];
 ?>
-<div class="max-w-2xl mx-auto px-4 py-10 space-y-8">
-
-  <div class="flex items-center justify-between">
-    <div>
-      <h1 class="text-xl font-bold text-slate-100">Einrichtung</h1>
-      <p class="text-slate-500 text-sm mt-0.5">Server-Konfiguration und Konten-Import</p>
+<header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur sticky top-0 z-30">
+  <div class="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <span class="font-semibold tracking-tight">imapsync</span>
+      <span class="text-slate-600">/</span>
+      <span class="text-sm text-slate-300">Einstellungen</span>
     </div>
-    <a href="/?logout" class="text-xs text-slate-500 hover:text-slate-300 transition">Abmelden</a>
+    <div class="flex items-center gap-2">
+      <?php if (Settings::isConfigured()): ?>
+        <a href="/" class="text-sm text-slate-300 hover:text-white px-3 py-1.5 rounded-lg hover:bg-slate-800 transition">Zum Dashboard</a>
+      <?php endif; ?>
+      <button type="button" data-action="logout" class="text-sm text-slate-400 hover:text-white px-3 py-1.5 rounded-lg hover:bg-slate-800 transition">Abmelden</button>
+    </div>
   </div>
+</header>
 
-  <?php if (!$imapsyncFound): ?>
-  <div class="bg-amber-950/50 border border-amber-700/50 rounded-xl p-4 text-sm text-amber-300">
-    <strong>imapsync nicht gefunden.</strong> Bitte zuerst installieren:<br>
-    <code class="font-mono text-amber-200 mt-1 block">brew install imapsync</code>
-  </div>
+<main class="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+
+  <?php if ($busy): ?>
+    <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+      Es laufen oder warten noch Jobs. Die Einstellungen lassen sich erst nach „Alles stoppen“ im Dashboard ändern.
+    </div>
   <?php endif; ?>
 
-  <!-- IMAP-Server -->
-  <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-5">
-    <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">IMAP-Server</h2>
-
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Quell-Host</label>
-        <input id="src_host" type="text" value="<?= htmlspecialchars($cfg['source_host'] ?? '') ?>"
-          class="inp w-full" placeholder="imap.beispiel.de">
-      </div>
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Port</label>
-        <input id="src_port" type="number" value="<?= (int)($cfg['source_port'] ?? 993) ?>"
-          class="inp w-full" placeholder="993">
-      </div>
+  <form id="setupForm" class="space-y-6" novalidate>
+    <div class="grid md:grid-cols-2 gap-6">
+      <?php foreach (['source' => ['Quellserver', 'Von hier werden die Mails gelesen. Hier wird nie etwas gelöscht.'],
+                      'target' => ['Zielserver', 'Hierhin werden die Mails kopiert.']] as $k => [$title, $hint]): ?>
+        <section class="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div>
+            <h2 class="font-medium"><?= $e($title) ?></h2>
+            <p class="text-xs text-slate-400 mt-0.5"><?= $e($hint) ?></p>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div class="col-span-2">
+              <label class="<?= $label ?>" for="<?= $k ?>_host">Host</label>
+              <input class="<?= $input ?> font-mono" id="<?= $k ?>_host" name="<?= $k ?>_host" required
+                     value="<?= $e($s["{$k}_host"]) ?>" placeholder="imap.example.com" autocomplete="off" spellcheck="false">
+            </div>
+            <div>
+              <label class="<?= $label ?>" for="<?= $k ?>_port">Port</label>
+              <input class="<?= $input ?> font-mono" id="<?= $k ?>_port" name="<?= $k ?>_port" type="number" min="1" max="65535"
+                     value="<?= (int)$s["{$k}_port"] ?>">
+            </div>
+          </div>
+          <label class="flex items-center gap-2 text-sm text-slate-300">
+            <input type="checkbox" name="<?= $k ?>_ssl" value="1" <?= $s["{$k}_ssl"] ? 'checked' : '' ?> class="h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500">
+            Verschlüsselt verbinden (SSL/TLS, üblich auf Port 993)
+          </label>
+        </section>
+      <?php endforeach; ?>
     </div>
-    <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
-      <input id="src_ssl" type="checkbox" class="w-4 h-4 accent-indigo-500"
-        <?= !isset($cfg['source_ssl']) || $cfg['source_ssl'] ? 'checked' : '' ?>>
-      SSL/TLS (empfohlen)
-    </label>
 
-    <hr class="border-slate-700">
+    <section class="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
+      <h2 class="font-medium">Ablauf</h2>
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label class="<?= $label ?>" for="max_concurrent">Gleichzeitige Läufe</label>
+          <input class="<?= $input ?>" id="max_concurrent" name="max_concurrent" type="number" min="1" max="10" value="<?= (int)$s['max_concurrent'] ?>">
+          <p class="text-xs text-slate-500 mt-1">Wie viele Postfächer parallel kopiert werden (1–10).</p>
+        </div>
+        <div>
+          <label class="<?= $label ?>" for="max_attempts">Versuche pro Konto</label>
+          <input class="<?= $input ?>" id="max_attempts" name="max_attempts" type="number" min="1" max="5" value="<?= (int)$s['max_attempts'] ?>">
+          <p class="text-xs text-slate-500 mt-1">Bei Verbindungsabbruch wird nach 1, 5 und 15 Minuten neu gestartet.</p>
+        </div>
+      </div>
+      <label class="flex items-start gap-2 text-sm text-slate-300">
+        <input type="checkbox" name="tls_verify" value="1" <?= $s['tls_verify'] ? 'checked' : '' ?> class="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500">
+        <span>TLS-Zertifikate prüfen <span class="block text-xs text-slate-500">Gilt für Login-Test und „Zielpostfach leeren“. Nur abschalten, wenn ein Server ein selbst signiertes Zertifikat hat.</span></span>
+      </label>
+      <label class="flex items-start gap-2 text-sm text-slate-300">
+        <input type="checkbox" name="delete2duplicates" value="1" <?= $s['delete2duplicates'] ? 'checked' : '' ?> class="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-950 text-indigo-500">
+        <span>Doppelte Mails auf dem Ziel löschen <span class="block text-xs text-slate-500">imapsync-Option <code>--delete2duplicates</code>. Löscht im Zielpostfach – nur einschalten, wenn das Ziel noch nicht anderweitig genutzt wird.</span></span>
+      </label>
+    </section>
 
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Ziel-Host (neuer Server)</label>
-        <input id="tgt_host" type="text" value="<?= htmlspecialchars($cfg['target_host'] ?? '') ?>"
-          class="inp w-full" placeholder="mail.neuerserver.de">
-      </div>
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Port</label>
-        <input id="tgt_port" type="number" value="<?= (int)($cfg['target_port'] ?? 993) ?>"
-          class="inp w-full" placeholder="993">
-      </div>
+    <div class="flex items-center gap-3">
+      <button type="submit" <?= $busy ? 'disabled' : '' ?>
+              class="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg px-5 py-2.5 text-sm font-medium transition">
+        Speichern
+      </button>
+      <p id="setupError" class="hidden text-sm text-red-300" role="alert"></p>
     </div>
-    <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
-      <input id="tgt_ssl" type="checkbox" class="w-4 h-4 accent-indigo-500"
-        <?= !isset($cfg['target_ssl']) || $cfg['target_ssl'] ? 'checked' : '' ?>>
-      SSL/TLS (empfohlen)
-    </label>
+  </form>
 
-    <hr class="border-slate-700">
-
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Max. parallele Jobs</label>
-        <input id="max_concurrent" type="number" min="1" max="10"
-          value="<?= (int)($cfg['max_concurrent'] ?? 3) ?>"
-          class="inp w-full" placeholder="3">
-      </div>
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">imapsync Pfad (optional)</label>
-        <input id="imapsync_path" type="text"
-          value="<?= htmlspecialchars($cfg['imapsync_path'] ?? $imapsyncFound) ?>"
-          class="inp w-full" placeholder="/opt/homebrew/bin/imapsync">
-      </div>
-    </div>
-  </div>
-
-  <!-- SMTP für OTP -->
-  <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4">
-    <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">SMTP (für OTP-Codes)</h2>
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">SMTP-Host</label>
-        <input id="smtp_host" type="text" value="<?= htmlspecialchars($smtp['host'] ?? '') ?>"
-          class="inp w-full" placeholder="smtp.example.com">
-      </div>
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Port</label>
-        <input id="smtp_port" type="number" value="<?= (int)($smtp['port'] ?? 587) ?>"
-          class="inp w-full">
-      </div>
-    </div>
-    <div class="grid grid-cols-3 gap-4">
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Verschlüsselung</label>
-        <select id="smtp_enc" class="inp w-full">
-          <?php foreach (['tls' => 'STARTTLS', 'ssl' => 'SSL', 'none' => 'Keine'] as $v => $l): ?>
-          <option value="<?= $v ?>" <?= ($smtp['encryption'] ?? 'tls') === $v ? 'selected' : '' ?>><?= $l ?></option>
-          <?php endforeach; ?>
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Benutzername</label>
-        <input id="smtp_user" type="text" value="<?= htmlspecialchars($smtp['username'] ?? '') ?>"
-          class="inp w-full">
-      </div>
-      <div>
-        <label class="block text-xs text-slate-500 mb-1.5">Passwort</label>
-        <input id="smtp_pass" type="password" value="<?= htmlspecialchars($smtp['password'] ?? '') ?>"
-          class="inp w-full">
-      </div>
-    </div>
-    <div>
-      <label class="block text-xs text-slate-500 mb-1.5">Absender-E-Mail</label>
-      <input id="smtp_from" type="email" value="<?= htmlspecialchars($smtp['from_email'] ?? '') ?>"
-        class="inp w-full max-w-xs" placeholder="no-reply@example.com">
-    </div>
-    <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
-      <input id="smtp_auth" type="checkbox" class="w-4 h-4 accent-indigo-500"
-        <?= !empty($smtp['auth']) ? 'checked' : '' ?>>
-      SMTP-Authentifizierung
-    </label>
-  </div>
-
-  <p id="cfgMsg" class="text-sm hidden"></p>
-  <button id="btnSaveCfg" type="button"
-    class="w-full bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl py-3 text-sm font-medium transition">
-    Konfiguration speichern
-  </button>
-
-  <!-- CSV-Upload -->
-  <div id="csvSection" class="bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 <?= Config::isConfigured() ? '' : 'opacity-40 pointer-events-none' ?>" id="csvSection">
-    <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-wide">Konten importieren (CSV)</h2>
-    <p class="text-xs text-slate-500">
-      Numbers → Ablage → Exportieren → CSV.<br>
-      Erwartete Spalten: <code class="text-slate-400">E-Mail, Aktuelles PW, Neues PW, Neuer Benutzername</code>
-    </p>
-    <div>
-      <input id="csvFile" type="file" accept=".csv,.txt"
-        class="block w-full text-sm text-slate-400 file:mr-3 file:py-1.5 file:px-4
-               file:rounded-lg file:border-0 file:bg-slate-700 file:text-slate-200
-               file:hover:bg-slate-600 file:cursor-pointer file:transition">
-    </div>
-    <p id="csvMsg" class="text-sm hidden"></p>
-    <button id="btnUpload" type="button"
-      class="bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl px-5 py-2.5 text-sm font-medium transition">
-      Hochladen &amp; importieren
-    </button>
-  </div>
-
-</div>
-
-<style>
-.inp {
-  background: rgb(30 41 59);
-  border: 1px solid rgb(71 85 105);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
-  color: rgb(226 232 240);
-  outline: none;
-  transition: border-color .15s;
-}
-.inp:focus { border-color: #6366f1; box-shadow: 0 0 0 1px #6366f1; }
-select.inp option { background: rgb(15 23 42); }
-</style>
-
-<script>
-(function () {
-  function post(data) {
-    return fetch('/', { method: 'POST', body: new URLSearchParams(data) }).then(r => r.json());
-  }
-
-  document.getElementById('btnSaveCfg').addEventListener('click', async () => {
-    const msg = document.getElementById('cfgMsg');
-    msg.className = 'text-sm';
-    const data = {
-      action:         'save_config',
-      source_host:    document.getElementById('src_host').value,
-      source_port:    document.getElementById('src_port').value,
-      source_ssl:     document.getElementById('src_ssl').checked ? '1' : '',
-      target_host:    document.getElementById('tgt_host').value,
-      target_port:    document.getElementById('tgt_port').value,
-      target_ssl:     document.getElementById('tgt_ssl').checked ? '1' : '',
-      max_concurrent: document.getElementById('max_concurrent').value,
-      imapsync_path:  document.getElementById('imapsync_path').value,
-      smtp_host:      document.getElementById('smtp_host').value,
-      smtp_port:      document.getElementById('smtp_port').value,
-      smtp_enc:       document.getElementById('smtp_enc').value,
-      smtp_user:      document.getElementById('smtp_user').value,
-      smtp_pass:      document.getElementById('smtp_pass').value,
-      smtp_from:      document.getElementById('smtp_from').value,
-      smtp_auth:      document.getElementById('smtp_auth').checked ? '1' : '',
-    };
-    const res = await post(data);
-    if (res.status === 'ok') {
-      msg.textContent = 'Gespeichert.';
-      msg.classList.add('text-green-400');
-      msg.classList.remove('hidden');
-      document.getElementById('csvSection').classList.remove('opacity-40', 'pointer-events-none');
-      setTimeout(() => msg.classList.add('hidden'), 3000);
-    } else {
-      msg.textContent = res.message || 'Fehler beim Speichern.';
-      msg.classList.add('text-red-400');
-      msg.classList.remove('hidden');
-    }
-  });
-
-  document.getElementById('btnUpload').addEventListener('click', async () => {
-    const file = document.getElementById('csvFile').files[0];
-    const msg  = document.getElementById('csvMsg');
-    if (!file) { msg.textContent = 'Bitte eine CSV-Datei auswählen.'; msg.className = 'text-sm text-red-400'; msg.classList.remove('hidden'); return; }
-    const fd = new FormData();
-    fd.append('action', 'upload_csv');
-    fd.append('csv', file);
-    const res = await fetch('/', { method: 'POST', body: fd }).then(r => r.json());
-    if (res.status === 'ok') {
-      msg.textContent = res.count + ' Konten importiert. Weiter zum Dashboard…';
-      msg.className = 'text-sm text-green-400';
-      msg.classList.remove('hidden');
-      setTimeout(() => window.location.href = '/', 1500);
-    } else {
-      msg.textContent = res.message || 'Fehler beim Importieren.';
-      msg.className = 'text-sm text-red-400';
-      msg.classList.remove('hidden');
-    }
-  });
-})();
-</script>
+  <section class="bg-slate-900/60 border border-slate-800 rounded-2xl p-5">
+    <h2 class="font-medium mb-1">Systemcheck</h2>
+    <p class="text-xs text-slate-400 mb-4">Zugangsdaten für Resend und optionale Pfade stehen in der Datei <code>.env</code> (Vorlage: <code>.env.example</code>).</p>
+    <ul class="divide-y divide-slate-800">
+      <?php foreach ($checks as [$state, $title, $text]): ?>
+        <li class="py-3 flex gap-3">
+          <span class="mt-1.5 h-2.5 w-2.5 rounded-full flex-none <?= $dot[$state] ?>" aria-hidden="true"></span>
+          <div class="min-w-0">
+            <p class="text-sm"><?= $e($title) ?> <span class="text-xs text-slate-500">· <?= $word[$state] ?></span></p>
+            <p class="text-xs text-slate-400 break-words"><?= $e($text) ?></p>
+          </div>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  </section>
+</main>

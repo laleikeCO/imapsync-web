@@ -4,13 +4,10 @@
 # Umgebungsvariablen
 /.env
 
-# Sensible Daten in protected/ – niemals committen
-/protected/config.json
-/protected/accounts.json
-/protected/allowed_emails.txt
-/protected/login_attempts.json
-/protected/*.log
-/protected/tmp/
+# Daten in protected/ – niemals committen (Datenbank, Schlüssel, Logs, Whitelist, Laufzeitdateien)
+/protected/*
+!/protected/.htaccess
+!/protected/logs/
 /protected/logs/*
 !/protected/logs/.gitkeep
 
